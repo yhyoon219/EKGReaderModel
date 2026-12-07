@@ -33,4 +33,28 @@ def load_metadata():
     # Drop records with no diagnostic label
     return metadata[metadata["superclasses"].str.len() > 0]
 
-print(load_metadata())
+# Preprocessing Signal
+def preprocess_signal(sig, fs):
+    # Butterworth Filter Setup
+    butter_filter = scipy.signal.butter(
+        4,
+        [0.5,40],
+        "band",
+        fs = FS,
+        output = "sos"
+    )
+    
+    out = np.zeros_like(sig, dtype=float)
+    for i in range(sig.shape[1]):
+        out[:, i] = scipy.signal.sosfiltfilt(butter_filter, sig[:, i], axis = 0)
+    return out
+
+# Extracting statistical features
+def _stats(x, prefix):
+    return {
+        f"{prefix}_mean": np.mean(x),
+        f"{prefix}_std": np.std(x),
+        f"{prefix}_skew": scipy.stats.skew(x),
+        f"{prefix}_kurt": scipy.stats.kurtosis(x),
+        f"{prefix}_ptp": np.ptp(x),
+    }
