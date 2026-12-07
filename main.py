@@ -131,7 +131,7 @@ def build_feature_table(metadata):
 # Training the model
 def main():
     metadata = load_metadata()
-    feats = build_feature_table(metadata.head(200))
+    feats = build_feature_table(metadata)
 
     data = metadata.join(feats, how="inner")
     feature_cols = feats.columns.tolist()
