@@ -5,12 +5,17 @@ import wfdb
 import neurokit2 as nk
 import scipy
 from pathlib import Path
+from joblib import Parallel, delayed
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import roc_auc_score, f1_score
+from sklearn.pipeline import make_pipeline
 
 
 DATA_PATH = Path("/Users/yeohoon/Projects/EKGReaderModel/data")
 FS = 100
 RHYTHM_LEAD = 1 # LeadII is used for R peak and rhythm detection
-FEATURE_CACHE = Path("ptbxl_features.parquet")
+FEATURE_CACHE = Path("ptbxl_features.csv")
 SUPERCLASSES = ["NORM", "MI", "STTC", "CD", "HYP"]
 LEAD_NAMES = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 
@@ -98,3 +103,69 @@ def extract_features(sig, fs):
             feats[f"{name}_r_amp_std"] = np.nan
 
     return feats
+
+def process_record(ecg_id, rel_path):
+    try:
+        sig, _ = wfdb.rdsamp(str(DATA_PATH / rel_path))
+        sig = preprocess_signal(sig, FS)
+        feats = extract_features(sig, FS)
+    except Exception as e:
+        print(f"record {ecg_id} failed: {e}")
+        feats = {}
+    feats["ecg_id"] = ecg_id
+    return feats
+
+# Creating feature dataframe
+def build_feature_table(metadata):
+    if FEATURE_CACHE.exists():
+        return pd.read_csv(FEATURE_CACHE, index_col="ecg_id") 
+
+    path_col = "filename_lr"
+    rows = Parallel(n_jobs=-1, verbose=5)(
+        delayed(process_record)(ecg_id, p) for ecg_id, p in metadata[path_col].items()
+    )
+    feats = pd.DataFrame(rows).set_index("ecg_id")
+    feats.to_csv(FEATURE_CACHE)    
+    return feats
+
+# Training the model
+def main():
+    metadata = load_metadata()
+    feats = build_feature_table(metadata.head(200))
+
+    data = metadata.join(feats, how="inner")
+    feature_cols = feats.columns.tolist()
+
+    # Folds 1-8 train, 9 val, 10 test
+    train = data[data["strat_fold"] <= 8]
+    val = data[data["strat_fold"] == 9]
+    test = data[data["strat_fold"] == 10]
+
+    X_train, y_train = train[feature_cols], train[SUPERCLASSES].values
+    X_val, y_val = val[feature_cols], val[SUPERCLASSES].values
+    X_test, y_test = test[feature_cols], test[SUPERCLASSES].values
+
+    model = make_pipeline(
+        SimpleImputer(strategy="median"),
+        RandomForestClassifier(
+            n_estimators=500,
+            n_jobs=-1,
+            class_weight="balanced",
+            random_state=42,
+        ),
+    )
+    model.fit(X_train, y_train)
+
+    for split, X, y in [("val", X_val, y_val), ("test", X_test, y_test)]:
+        proba = np.column_stack([p[:, 1] for p in model.predict_proba(X)])
+        print(f"\n{split} results")
+        for i, c in enumerate(SUPERCLASSES):
+            auc = roc_auc_score(y[:, i], proba[:, i])
+            f1 = f1_score(y[:, i], proba[:, i] > 0.5)
+            print(f"  {c:5s} AUROC={auc:.3f}  F1={f1:.3f}")
+        print(f"  macro AUROC = {roc_auc_score(y, proba, average='macro'):.3f}")
+
+
+if __name__ == "__main__":
+    main()
+
