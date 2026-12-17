@@ -10,7 +10,6 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import roc_auc_score, f1_score
 from sklearn.pipeline import make_pipeline
-from evaluate import evaluate
 from signal_features import delineation_features
 
 
@@ -168,8 +167,6 @@ def main():
             f1 = f1_score(y[:, i], proba[:, i] > 0.5)
             print(f"  {c:5s} AUROC={auc:.3f}  F1={f1:.3f}")
         print(f"  macro AUROC = {roc_auc_score(y, proba, average='macro'):.3f}")
-
-    evaluate(model, X_val, y_val, X_test, y_test, feature_cols, SUPERCLASSES)
 
 
 if __name__ == "__main__":
